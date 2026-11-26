@@ -6,11 +6,12 @@ The default schema is [`i15-1/powder/0.0.1`](https://github.com/DiamondLightSour
 Use `--schema` to pick another schema, for example `b18/pellet/1.0.0`.
 
 ```sh
-./upload_samples.py FILE -p PROPOSAL -s SESSION              # check only; prints the parsed samples
-./upload_samples.py FILE -p PROPOSAL -s SESSION --validate   # server validates without creating
-./upload_samples.py FILE -p PROPOSAL -s SESSION --create     # creates the samples
+./upload_samples.py VISIT FILE              # check only; prints the parsed samples
+./upload_samples.py VISIT FILE --validate   # server validates without creating
+./upload_samples.py VISIT FILE --create     # creates the samples
 ```
 
+`VISIT` is the visit ID, such as `cy41669-3`: proposal 41669, session 3.
 `uv` runs the script and installs its dependencies the first time.
 When the script contacts the server, it asks for your browser's `Cookie` header. Set `GRAPH_COOKIE` instead to skip the prompt.
 
@@ -40,12 +41,12 @@ When the script contacts the server, it asks for your browser's `Cookie` header.
 ## Examples
 
 ```sh
-# Proposal 41669 session 3. The name is code - user - group, as originally uploaded
-./upload_samples.py cy41669-3-from-users.csv -p 41669 -s 3 \
+# The name is code - user - group, as originally uploaded
+./upload_samples.py cy41669-3 cy41669-3-from-users.csv \
     --name 1 --name 2 --name 3 --default density=1
 
 # No header; density blank on some rows
-./upload_samples.py brum.csv -p PROPOSAL -s SESSION --default density=1
+./upload_samples.py VISIT brum.csv --default density=1
 ```
 
 `--json out.json` writes the parsed samples for review. `--print-mutation` prints the GraphQL.

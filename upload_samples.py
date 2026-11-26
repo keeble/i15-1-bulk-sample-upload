@@ -65,6 +65,16 @@ class Schema:
     def fields(self):
         return list(self.properties)
 
+    def field(self, text, option):
+        """Return the schema field (or 'name') that TEXT names, ignoring case and spacing."""
+        wanted = norm_header(text)
+        if wanted == NAME:
+            return NAME
+        for f in self.fields:
+            if norm_header(f) == wanted or norm_header(self.properties[f].get("title", "")) == wanted:
+                return f
+        raise ValueError(f"{option}: unknown field {text!r}; schema fields are {', '.join(self.fields)}")
+
 
 def schema_url(ref):
     if re.match(r"https?://", ref):
@@ -210,10 +220,7 @@ def build_layout(rows, schema, args):
     headers = first if has_header else [f"column {i + 1}" for i in range(width)]
 
     if args.columns:
-        order = [c.strip() for c in args.columns.split(",")]
-        unknown = [c for c in order if c and c != NAME and c not in schema.properties]
-        if unknown:
-            raise ValueError(f"--columns: unknown fields {', '.join(unknown)}; schema fields are {', '.join(schema.fields)}")
+        order = [schema.field(c, "--columns") if c.strip() else "" for c in args.columns.split(",")]
         columns = {f: i for i, f in enumerate(order) if f}
     elif has_header:
         columns = auto
@@ -222,9 +229,7 @@ def build_layout(rows, schema, args):
 
     for mapping in args.map:
         field_name, _, ref = mapping.partition("=")
-        field_name = field_name.strip()
-        if field_name != NAME and field_name not in schema.properties:
-            raise ValueError(f"--map: unknown field {field_name!r}; schema fields are {', '.join(schema.fields)}")
+        field_name = schema.field(field_name, "--map")
         columns[field_name] = resolve_column(ref, headers, has_header)
 
     if args.name:
@@ -320,9 +325,11 @@ def parse_assignments(items, schema, option):
     result = {}
     for item in items:
         key, sep, value = item.partition("=")
-        key = key.strip()
-        if not sep or key not in schema.properties:
-            raise ValueError(f"{option} {item!r}: expected FIELD=VALUE with FIELD one of {', '.join(schema.fields)}")
+        if not sep:
+            raise ValueError(f"{option} {item!r}: expected FIELD=VALUE")
+        key = schema.field(key, option)
+        if key == NAME:
+            raise ValueError(f"{option}: the sample name cannot be set this way")
         result[key] = value
     return result
 
@@ -506,13 +513,28 @@ def print_table(samples, fields):
         print(fmt(r))
 
 
+@dataclass(frozen=True)
+class Visit:
+    code: str
+    proposal: int
+    session: int
+
+
+def parse_visit(text):
+    """Split a visit ID such as cy41669-3 into proposal 41669 and session 3."""
+    match = re.fullmatch(r"\s*([a-zA-Z]{2})?(\d+)-(\d+)\s*", text)
+    if not match:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a visit ID like cy41669-3")
+    prefix, proposal, session = match.groups()
+    return Visit(f"{(prefix or '').lower()}{proposal}-{session}", int(proposal), int(session))
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, fromfile_prefix_chars="@"
     )
+    parser.add_argument("visit", type=parse_visit, help="visit ID, e.g. cy41669-3 (proposal 41669, session 3)")
     parser.add_argument("file", type=Path, help="CSV, TSV or Excel (.xlsx) file of samples")
-    parser.add_argument("-p", "--proposal", type=int, required=True, help="proposal number, e.g. 41669")
-    parser.add_argument("-s", "--session", type=int, required=True, help="instrument session number, e.g. 3")
     parser.add_argument("--schema", default=DEFAULT_SCHEMA,
                         help="schema as BEAMLINE/TYPE/VERSION under ulims-json-schemas, a URL, or a local file "
                              "(default: %(default)s)")
@@ -565,10 +587,11 @@ def main(argv=None):
         return 2
 
     if not args.quiet:
+        print(f"Visit: {args.visit.code} (proposal {args.visit.proposal}, session {args.visit.session})")
         print(f"Schema: {schema.url}")
         print(f"{'Header row found' if layout.has_header else 'No header row'}; columns used:")
         print(layout.describe())
-        given = {a.partition("=")[0].strip() for a in args.set + args.default}
+        given = set(parse_assignments(args.set + args.default, schema, "--set/--default"))
         unmapped = [f for f in schema.fields if f not in layout.columns and f not in given]
         if unmapped:
             print(f"  (no column for: {', '.join(unmapped)})")
@@ -600,7 +623,7 @@ def main(argv=None):
         print(f"Wrote {args.json}")
 
     validate_only = not args.create
-    mutation = build_mutation(report.samples, args.proposal, args.session, schema.url, validate_only)
+    mutation = build_mutation(report.samples, args.visit.proposal, args.visit.session, schema.url, validate_only)
     if args.print_mutation:
         print(mutation)
     if not (args.validate or args.create):
@@ -609,7 +632,7 @@ def main(argv=None):
 
     cookie = os.environ.get("GRAPH_COOKIE") or getpass("Paste the Cookie header: ")
     print(f"{'Creating' if args.create else 'Validating'} {len(report.samples)} samples "
-          f"for proposal {args.proposal}, session {args.session}...")
+          f"for {args.visit.code} (proposal {args.visit.proposal}, session {args.visit.session})...")
     try:
         result = send_mutation(mutation, cookie)
     except Exception as error:  # noqa: BLE001
